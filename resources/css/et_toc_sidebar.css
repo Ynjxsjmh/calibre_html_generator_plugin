@@ -125,6 +125,14 @@ body {
   display: none;
 }
 
+#et-toc-sidebar:not([data-et-toc-ready="1"]):not([data-et-toc-state="collapsed"]) {
+  visibility: hidden;
+}
+
+#et-toc-sidebar:not([data-et-toc-ready="1"]) {
+  visibility: hidden;
+}
+
 #et-toc-sidebar {
   position: fixed;
   top: 0;

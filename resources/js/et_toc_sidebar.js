@@ -1294,7 +1294,7 @@
         setCollapsed(initialCollapsed);
 
         if (highlightBtn) {
-            var initialEnabled = (savedHighlight !== null) ? savedHighlight : (window.etHighlightEnabled !== false);
+            var initialEnabled = (savedHighlight !== null) ? savedHighlight : false;
             window.etHighlightEnabled = initialEnabled;
             highlightBtn.setAttribute('data-et-highlight-enabled', initialEnabled ? 'true' : 'false');
             setHighlightButtonLabel();
@@ -1305,5 +1305,11 @@
         // Initial highlight.
         scheduleActiveUpdate();
         scheduleDelayedBaselineAnchorCapture(0);
+
+        try {
+            sidebar.setAttribute('data-et-toc-ready', '1');
+        } catch (eReady) {
+            // ignore
+        }
     });
 })();

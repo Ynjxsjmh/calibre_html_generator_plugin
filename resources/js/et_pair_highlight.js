@@ -25,7 +25,7 @@
 
     // Global highlight enable/disable flag
     // - Can be set by `et_toc_sidebar.js` (and persisted in localStorage)
-    // - Fallback: read persisted preference, otherwise default to enabled
+    // - Fallback: read persisted preference, otherwise default to disabled
     if (window.etHighlightEnabled === undefined) {
         var savedEnabled = null;
         try {
@@ -35,7 +35,7 @@
         } catch (e0) {
             savedEnabled = null;
         }
-        window.etHighlightEnabled = (savedEnabled !== null) ? savedEnabled : true;
+        window.etHighlightEnabled = (savedEnabled !== null) ? savedEnabled : false;
     }
 
     var elementCache = new WeakMap();
