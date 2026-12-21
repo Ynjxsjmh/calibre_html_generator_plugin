@@ -373,7 +373,8 @@
         var want = host.classList.contains('et-src') ? 'et-tr' : 'et-src';
         var uid = getUid(host);
         if (uid) {
-            return document.querySelector('.' + want + '[data-et-uid="' + uid + '"]');
+            var byUid = document.querySelector('.' + want + '[data-et-uid="' + uid + '"]');
+            if (byUid) return byUid;
         }
         if (!pairClass) return null;
         return document.querySelector('.' + want + '.' + cssEscape(pairClass));

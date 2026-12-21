@@ -13,6 +13,16 @@ body {
   overflow-x: hidden;
 }
 
+/* The reader script preserves the visible text itself on resize/layout changes.
+   Native scroll anchoring would adjust scrollY behind its back (and reacts to the
+   same load/resize events, differently per browser), so disable it on the viewport
+   scroller and reader container. */
+html,
+body,
+#et-reader {
+  overflow-anchor: none;
+}
+
 #et-reader {
   box-sizing: border-box;
   max-width: var(--et-reader-max-width, 56rem);
@@ -21,8 +31,19 @@ body {
     calc(var(--et-reader-padding-x, 14px) + env(safe-area-inset-right, 0px))
     calc(var(--et-reader-padding-y, 16px) + env(safe-area-inset-bottom, 0px))
     calc(var(--et-reader-padding-x, 14px) + env(safe-area-inset-left, 0px));
+  overflow: visible !important;
   overflow-wrap: anywhere;
+  resize: none !important;
   word-break: break-word;
+}
+
+#et-reader .et-epub-body {
+  overflow: visible !important;
+  resize: none !important;
+}
+
+#et-reader * {
+  resize: none !important;
 }
 
 /* Mobile overlay: slightly tighter page gutters. */
@@ -163,6 +184,7 @@ body {
 
 #et-toc-sidebar[data-et-toc-state="collapsed"] {
   width: 34px;
+  overflow: hidden;
 }
 
 #et-toc-sidebar .et-toc-header {

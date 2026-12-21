@@ -5,6 +5,7 @@
     var SIDEBAR_ID = 'et-toc-sidebar';
     var SIDEBAR_BODY_ID = 'et-toc-sidebar-body';
     var TOP_ID = 'et-toc-top';
+    var SETTINGS_PANEL_ID = 'et-reader-settings';
 
     var DEFAULT_WIDTH = 320;
     var COLLAPSED_WIDTH = 34;
@@ -168,6 +169,74 @@
             }
         }
 
+        var readerEl = null;
+
+        function getReaderElement() {
+            if (readerEl && isNodeConnected(readerEl)) return readerEl;
+            try {
+                readerEl = document.getElementById('et-reader') || null;
+            } catch (eRA) {
+                readerEl = null;
+            }
+            return readerEl;
+        }
+
+        function getViewportWidth() {
+            return (window.innerWidth || 0) ||
+                (document.documentElement ? (document.documentElement.clientWidth || 0) : 0);
+        }
+
+        function getContentViewportWidth() {
+            var cw = document.documentElement ? (document.documentElement.clientWidth || 0) : 0;
+            return cw > 0 ? cw : getViewportWidth();
+        }
+
+        function getViewportHeight() {
+            return (window.innerHeight || 0) ||
+                (document.documentElement ? (document.documentElement.clientHeight || 0) : 0);
+        }
+
+        function getReaderBounds() {
+            // Horizontal band of the text column: respect body padding (which reserves space for
+            // the fixed TOC sidebar even on older HTMLs without `#et-reader`) and intersect with
+            // `#et-reader` when present so we never sample behind the sidebar or scrollbar.
+            var width = getContentViewportWidth();
+            var minX = 12;
+            var maxX = Math.max(minX, width - 12);
+
+            var bodyPL = 0;
+            var bodyPR = 0;
+            try {
+                if (document.body) {
+                    var bodyCS = window.getComputedStyle(document.body);
+                    bodyPL = parsePx(bodyCS.paddingLeft);
+                    bodyPR = parsePx(bodyCS.paddingRight);
+                }
+            } catch (eRB0) {
+                bodyPL = 0;
+                bodyPR = 0;
+            }
+
+            var left = clamp(Math.round(bodyPL), minX, maxX);
+            var right = clamp(Math.round(width - bodyPR), minX, maxX);
+
+            var reader = getReaderElement();
+            if (reader) {
+                try {
+                    var r = reader.getBoundingClientRect();
+                    if (r && isFinite(r.left) && isFinite(r.right) && r.right > r.left) {
+                        left = Math.max(left, Math.round(r.left));
+                        right = Math.min(right, Math.round(r.right));
+                    }
+                } catch (eRB1) {
+                    // ignore
+                }
+            }
+
+            if (right - left < 64) return { left: minX, right: maxX };
+            return { left: left, right: right };
+        }
+
         function isOverlayMode() {
             var w = 0;
             try {
@@ -192,9 +261,14 @@
         var pendingRestoreAnchor = null;
         var restoreGuardTimer = 0;
         var isRestoringViewport = false;
+        var restoreToken = 0;
+        var lastRestoredScrollY = null;
         var activeDragAnchor = null;
         var resizeSessionAnchor = null;
         var resizeSettleTimer = 0;
+        var viewportW0 = 0;
+        var viewportH0 = 0;
+        var lastOverlayMode = false;
         var overlaySessionAnchor = null;
         var overlaySessionDirty = false;
 
@@ -282,16 +356,18 @@
 
         function isIgnoredAnchorElement(el) {
             if (!el) return true;
-            try {
-                if (sidebar && sidebar.contains(el)) return true;
-            } catch (eIA0) {
-                // ignore
-            }
-            try {
-                var pos = window.getComputedStyle(el).position || '';
-                if (pos === 'fixed') return true;
-            } catch (eIA1) {
-                // ignore
+            var cur = el;
+            var depth = 0;
+            while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && depth++ < 16) {
+                if (cur === sidebar) return true;
+                if (cur.id === SIDEBAR_ID || cur.id === SETTINGS_PANEL_ID) return true;
+                try {
+                    var pos = window.getComputedStyle(cur).position || '';
+                    if (pos === 'fixed' || pos === 'sticky') return true;
+                } catch (eIA1) {
+                    // ignore
+                }
+                cur = cur.parentElement;
             }
             return false;
         }
@@ -302,74 +378,29 @@
             return isIgnoredAnchorElement(node.parentElement || null);
         }
 
-        function firstTextDescendant(root) {
-            if (!root || root.nodeType !== 1) return null;
-            try {
-                var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-                return walker.nextNode();
-            } catch (eTW) {
-                return null;
-            }
-        }
-
-        function firstMeaningfulOffset(text) {
+        function snapToVisibleCharOffset(text, offset) {
             var s = text || '';
-            for (var i = 0; i < s.length; i++) {
-                if (!/\s/.test(s.charAt(i))) return i;
+            var len = s.length;
+            if (!len) return -1;
+            var idx = clamp(typeof offset === 'number' ? offset : 0, 0, len - 1);
+            if (!/\s/.test(s.charAt(idx))) return idx;
+            for (var d = 1; d < len; d++) {
+                if (idx + d < len && !/\s/.test(s.charAt(idx + d))) return idx + d;
+                if (idx - d >= 0 && !/\s/.test(s.charAt(idx - d))) return idx - d;
             }
-            return 0;
-        }
-
-        function findTextNodeNearOffset(el, startIndex) {
-            if (!el || el.nodeType !== 1 || !el.childNodes) return null;
-            var total = el.childNodes.length;
-            if (!total) return null;
-
-            var idx = clamp(typeof startIndex === 'number' ? startIndex : 0, 0, total);
-            for (var dist = 0; dist <= total; dist++) {
-                var left = idx - dist;
-                if (left >= 0 && left < total) {
-                    var leftNode = el.childNodes[left];
-                    if (leftNode) {
-                        if (leftNode.nodeType === 3) return leftNode;
-                        var leftText = firstTextDescendant(leftNode);
-                        if (leftText) return leftText;
-                    }
-                }
-
-                var right = idx + dist;
-                if (dist && right >= 0 && right < total) {
-                    var rightNode = el.childNodes[right];
-                    if (rightNode) {
-                        if (rightNode.nodeType === 3) return rightNode;
-                        var rightText = firstTextDescendant(rightNode);
-                        if (rightText) return rightText;
-                    }
-                }
-            }
-
-            return firstTextDescendant(el);
+            return -1;
         }
 
         function resolveTextPosition(node, offset) {
             if (!node) return null;
 
             if (node.nodeType === 3) {
-                var textLen = (node.nodeValue || '').length;
-                var nextOffset = typeof offset === 'number' ? offset : 0;
-                if (nextOffset < 0) nextOffset = 0;
-                if (nextOffset > textLen) nextOffset = textLen;
-                return { node: node, offset: nextOffset };
+                var visibleOffset = snapToVisibleCharOffset(node.nodeValue || '', offset);
+                if (visibleOffset < 0) return null;
+                return { node: node, offset: visibleOffset };
             }
 
-            if (node.nodeType !== 1) return null;
-
-            var textNode = findTextNodeNearOffset(node, offset);
-            if (!textNode) return null;
-            return {
-                node: textNode,
-                offset: firstMeaningfulOffset(textNode.nodeValue || '')
-            };
+            return null;
         }
 
         function getCaretTextPositionAtPoint(x, y) {
@@ -401,10 +432,7 @@
         }
 
         function getReadingSampleXs() {
-            var width = Math.max(
-                window.innerWidth || 0,
-                document.documentElement ? (document.documentElement.clientWidth || 0) : 0
-            );
+            var width = getContentViewportWidth();
             if (!width) return [24];
 
             var minX = 12;
@@ -439,20 +467,13 @@
                 return overlayXs;
             }
 
-            var bodyPL = 0;
-            var bodyPR = 0;
-            try {
-                var bodyCS = window.getComputedStyle(document.body);
-                bodyPL = parsePx(bodyCS.paddingLeft);
-                bodyPR = parsePx(bodyCS.paddingRight);
-            } catch (eGX) {
-                bodyPL = 0;
-                bodyPR = 0;
-            }
-
-            var left = clamp(Math.round(bodyPL + 24), minX, maxX);
-            var leftWide = clamp(Math.round(bodyPL + 88), minX, maxX);
-            var right = clamp(Math.round(width - bodyPR - 24), minX, maxX);
+            // Prefer the left side of the reading column (start of each line), with center/right
+            // fallbacks for centered headings, indented quotes, or images.
+            var bounds = getReaderBounds();
+            var left = clamp(Math.round(bounds.left + 12), minX, maxX);
+            var leftMid = clamp(Math.round(bounds.left + 48), minX, maxX);
+            var leftWide = clamp(Math.round(bounds.left + 96), minX, maxX);
+            var right = clamp(Math.round(bounds.right - 16), minX, maxX);
             var center = clamp(Math.round((left + right) / 2), minX, maxX);
 
             var xs = [];
@@ -464,6 +485,7 @@
             }
 
             pushX(left);
+            pushX(leftMid);
             pushX(leftWide);
             pushX(center);
             pushX(right);
@@ -471,11 +493,8 @@
         }
 
         function getReadingSampleYs() {
-            var viewportH = Math.max(
-                window.innerHeight || 0,
-                document.documentElement ? (document.documentElement.clientHeight || 0) : 0
-            );
-            var ys = [8, 14, 22, 32, 44, 60, 78, 98];
+            var viewportH = getViewportHeight();
+            var ys = [4, 12, 20, 30, 42, 56, 72, 92, 116, 144];
             var out = [];
             for (var i = 0; i < ys.length; i++) {
                 if (viewportH && ys[i] > viewportH - 8) continue;
@@ -484,27 +503,128 @@
             return out.length ? out : [8];
         }
 
+        function getElementRole(el) {
+            if (!el || !el.classList) return '';
+            if (el.classList.contains('et-src')) return 'et-src';
+            if (el.classList.contains('et-tr')) return 'et-tr';
+            return '';
+        }
+
+        function computeBlockTextOffset(block, targetNode, targetOffset) {
+            if (!block || !targetNode || targetNode.nodeType !== 3) return -1;
+            try {
+                if (!block.contains(targetNode)) return -1;
+                var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false);
+                var total = 0;
+                var steps = 0;
+                var cur;
+                while ((cur = walker.nextNode()) && steps++ < 500) {
+                    if (cur === targetNode) {
+                        var len = (cur.nodeValue || '').length;
+                        return total + clamp(typeof targetOffset === 'number' ? targetOffset : 0, 0, len);
+                    }
+                    total += (cur.nodeValue || '').length;
+                }
+            } catch (eBO) {
+                // ignore
+            }
+            return -1;
+        }
+
+        function resolveBlockTextOffset(block, blockTextOffset) {
+            if (!block || typeof blockTextOffset !== 'number' || blockTextOffset < 0) return null;
+            try {
+                var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false);
+                var remaining = blockTextOffset;
+                var steps = 0;
+                var lastNonWsNode = null;
+                var lastNonWsOffset = 0;
+                var cur;
+                while ((cur = walker.nextNode()) && steps++ < 500) {
+                    var text = cur.nodeValue || '';
+                    var len = text.length;
+                    if (len > 0) {
+                        var snapped = snapToVisibleCharOffset(text, Math.min(remaining, len - 1));
+                        if (snapped >= 0) {
+                            lastNonWsNode = cur;
+                            lastNonWsOffset = snapped;
+                        }
+                    }
+                    if (remaining < len || (remaining === len && len > 0)) {
+                        var idx = snapToVisibleCharOffset(text, remaining);
+                        if (idx >= 0) return { node: cur, offset: idx };
+                    }
+                    remaining -= len;
+                }
+                if (lastNonWsNode) {
+                    return { node: lastNonWsNode, offset: lastNonWsOffset };
+                }
+            } catch (eRB2) {
+                // ignore
+            }
+            return null;
+        }
+
         function buildScrollFallbackAnchor(viewportY) {
             return {
                 node: null,
                 offset: 0,
+                blockTextOffset: -1,
                 element: null,
+                etUid: '',
+                etRole: '',
+                elementId: '',
                 viewportY: typeof viewportY === 'number' ? viewportY : 0,
+                elementViewportY: null,
                 scrollX: getScrollX(),
                 scrollY: getScrollY(),
                 isScrollFallback: true
             };
         }
 
-        function buildReadingAnchor(node, offset, element, viewportY) {
+        function buildReadingAnchor(node, offset, element, viewportY, elementViewportY) {
             if (!node && !element) return null;
             var anchorElement = element || (node ? (node.nodeType === 1 ? node : node.parentElement) : null);
             if (anchorElement && isIgnoredAnchorElement(anchorElement)) return null;
+
+            var elTop = (typeof elementViewportY === 'number' && isFinite(elementViewportY))
+                ? elementViewportY
+                : null;
+            if (elTop === null && anchorElement) {
+                try {
+                    var elRect = anchorElement.getBoundingClientRect();
+                    if (elRect && isFinite(elRect.top)) elTop = elRect.top;
+                } catch (eBA0) {
+                    elTop = null;
+                }
+            }
+
+            var etUid = '';
+            var elementId = '';
+            try {
+                if (anchorElement && anchorElement.getAttribute) {
+                    etUid = anchorElement.getAttribute('data-et-uid') || '';
+                }
+                if (anchorElement && anchorElement.id) {
+                    elementId = anchorElement.id;
+                }
+            } catch (eBA1) {
+                etUid = '';
+                elementId = '';
+            }
+
+            var textOff = (node && anchorElement) ? computeBlockTextOffset(anchorElement, node, offset) : -1;
+
             return {
                 node: node || null,
                 offset: typeof offset === 'number' ? offset : 0,
+                blockTextOffset: textOff,
                 element: anchorElement || null,
+                etUid: etUid,
+                etRole: getElementRole(anchorElement),
+                elementId: elementId,
                 viewportY: viewportY,
+                elementViewportY: elTop,
                 scrollX: getScrollX(),
                 scrollY: getScrollY(),
                 isScrollFallback: false
@@ -525,88 +645,103 @@
             } catch (eHT0) {
                 rect = null;
             }
-            if (!rect) return null;
+            if (!rect || !isFinite(rect.top)) return null;
 
-            var viewportH = Math.max(
-                window.innerHeight || 0,
-                document.documentElement ? (document.documentElement.clientHeight || 0) : 0
-            );
+            var viewportH = getViewportHeight();
             if (rect.bottom < -4) return null;
             if (viewportH && rect.top > viewportH * 0.65) return null;
 
-            var viewportY = rect.top;
-            if (!isFinite(viewportY)) viewportY = 0;
-            if (viewportY < 0) viewportY = 0;
-            if (viewportH && viewportY > viewportH - 8) viewportY = Math.max(0, viewportH - 8);
-
-            return buildReadingAnchor(null, 0, target, viewportY);
+            return buildReadingAnchor(null, 0, target, rect.top, rect.top);
         }
 
-        function captureReadingAnchor() {
-            if (!document.body) return null;
+        var CONTENT_BLOCK_TAGS = {
+            P: 1, LI: 1, BLOCKQUOTE: 1, DD: 1, DT: 1, TD: 1, TH: 1, PRE: 1,
+            H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, FIGCAPTION: 1, TR: 1
+        };
 
-            var xs = getReadingSampleXs();
-            var ys = getReadingSampleYs();
-            if (!xs.length) return buildScrollFallbackAnchor(ys.length ? ys[0] : 0);
+        var WRAPPER_TAGS = {
+            DIV: 1, SECTION: 1, ARTICLE: 1, MAIN: 1, HEADER: 1, FOOTER: 1, FIGURE: 1
+        };
 
-            for (var i = 0; i < ys.length; i++) {
-                for (var j = 0; j < xs.length; j++) {
-                    var x = xs[j];
-                    var y = ys[i];
-                    var pos = getCaretTextPositionAtPoint(x, y);
-                    if (pos) {
-                        return buildReadingAnchor(pos.node, pos.offset, pos.node.parentElement || null, y);
-                    }
+        var BLOCK_CHILD_SELECTOR = 'p,div,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,pre,table,section,article,main';
 
-                    var el = null;
-                    try {
-                        el = document.elementFromPoint(x, y);
-                    } catch (eEF) {
-                        el = null;
-                    }
-                    if (!el || isIgnoredAnchorElement(el)) continue;
-                    if (el === document.documentElement || el === document.body) continue;
+        function isEtContentBlock(el) {
+            return !!(el && el.nodeType === 1 && el.hasAttribute && el.hasAttribute('data-et-uid'));
+        }
 
-                    var textNode = firstTextDescendant(el);
-                    if (textNode) {
-                        return buildReadingAnchor(
-                            textNode,
-                            firstMeaningfulOffset(textNode.nodeValue || ''),
-                            el,
-                            y
-                        );
-                    }
-                    return buildReadingAnchor(null, 0, el, y);
+        function isReadingContainerElement(el) {
+            // Structural wrappers (body, #et-reader, chapter .et-epub-body, layout wrapper divs
+            // containing block children) are not reading anchors: their top sits at the start of
+            // the document or chapter, so anchoring on them jumps the viewport upward.
+            if (!el || el.nodeType !== 1) return true;
+            if (el === document.body || el === document.documentElement) return true;
+            if (el.tagName === 'BODY' || el.tagName === 'HTML') return true;
+            if (el.id === 'et-reader' || el.id === TOP_ID || el.id === SIDEBAR_ID || el.id === SETTINGS_PANEL_ID) {
+                return true;
+            }
+            if (el.classList && el.classList.contains('et-epub-body')) return true;
+            if (isEtContentBlock(el)) return false;
+            if (CONTENT_BLOCK_TAGS[el.tagName]) return false;
+            if (WRAPPER_TAGS[el.tagName]) {
+                try {
+                    if (el.querySelector && el.querySelector(BLOCK_CHILD_SELECTOR)) return true;
+                } catch (eRC1) {
+                    return true;
                 }
             }
-
-            return buildScrollFallbackAnchor(ys.length ? ys[0] : 0);
+            return false;
         }
 
-        function createTextRange(anchor) {
-            if (!anchor || !anchor.node || !isNodeConnected(anchor.node)) return null;
+        function isUsableAnchorElement(el) {
+            if (!el || el.nodeType !== 1) return false;
+            if (isIgnoredAnchorElement(el)) return false;
+            if (isReadingContainerElement(el)) return false;
+            var rect = null;
+            try {
+                rect = el.getBoundingClientRect();
+            } catch (eUA) {
+                return false;
+            }
+            return !!rect && (rect.width > 0 || rect.height > 0);
+        }
 
-            var text = anchor.node.nodeValue || '';
+        function findContentBlock(node) {
+            // Walk up to the owning content block. Prefer an ancestor with `data-et-uid`
+            // (stable bilingual paragraph/heading), then the nearest content block tag or leaf div.
+            var el = node ? (node.nodeType === 1 ? node : node.parentElement) : null;
+            var firstBlock = null;
+            var depth = 0;
+            while (el && el !== document.body && el !== document.documentElement && depth++ < 14) {
+                if (isIgnoredAnchorElement(el)) return null;
+                if (isEtContentBlock(el) && isUsableAnchorElement(el)) return el;
+                if (!firstBlock && (CONTENT_BLOCK_TAGS[el.tagName] || WRAPPER_TAGS[el.tagName])) {
+                    if (isUsableAnchorElement(el)) firstBlock = el;
+                }
+                el = el.parentElement;
+            }
+            return firstBlock;
+        }
+
+        function selectAnchorElement(el) {
+            var block = findContentBlock(el);
+            if (block) return block;
+            if (el && el.nodeType === 1 && isUsableAnchorElement(el)) return el;
+            return null;
+        }
+
+        function createTextRangeFromPos(node, offset) {
+            if (!node || !isNodeConnected(node)) return null;
+
+            var text = node.nodeValue || '';
             var len = text.length;
-            var start = typeof anchor.offset === 'number' ? anchor.offset : 0;
-            if (start < 0) start = 0;
-            if (start > len) start = len;
+            if (!len) return null;
+
+            var start = snapToVisibleCharOffset(text, offset);
+            if (start < 0) return null;
 
             var range = document.createRange();
-            if (!len) {
-                range.setStart(anchor.node, 0);
-                range.setEnd(anchor.node, 0);
-                return range;
-            }
-
-            if (start >= len) {
-                range.setStart(anchor.node, len - 1);
-                range.setEnd(anchor.node, len);
-                return range;
-            }
-
-            range.setStart(anchor.node, start);
-            range.setEnd(anchor.node, Math.min(start + 1, len));
+            range.setStart(node, start);
+            range.setEnd(node, Math.min(start + 1, len));
             return range;
         }
 
@@ -614,39 +749,206 @@
             if (!range) return null;
             try {
                 var rects = range.getClientRects();
-                if (rects && rects.length) return rects[0];
+                for (var i = 0; i < rects.length; i++) {
+                    var r = rects[i];
+                    if (r && (r.height > 0 || r.width > 0)) return r;
+                }
             } catch (eGR0) {
                 // ignore
             }
             try {
                 var rect = range.getBoundingClientRect();
-                if (rect && (rect.height || rect.width || rect.top || rect.bottom)) return rect;
+                if (rect && (rect.height > 0 || rect.width > 0)) return rect;
             } catch (eGR1) {
                 // ignore
             }
             return null;
         }
 
-        function getAnchorRect(anchor) {
-            if (!anchor) return null;
+        function captureReadingAnchor() {
+            if (!document.body) return null;
 
-            var rect = null;
-            try {
-                rect = getRectFromRange(createTextRange(anchor));
-            } catch (eAR0) {
-                rect = null;
+            var xs = getReadingSampleXs();
+            var ys = getReadingSampleYs();
+            var viewportH = getViewportHeight();
+            if (!xs.length) return buildScrollFallbackAnchor(0);
+
+            var clippedTextFallback = null;
+            var elementFallback = null;
+
+            for (var i = 0; i < ys.length; i++) {
+                var y = ys[i];
+                for (var j = 0; j < xs.length; j++) {
+                    var x = xs[j];
+                    var pos = getCaretTextPositionAtPoint(x, y);
+                    if (pos) {
+                        var block = selectAnchorElement(pos.node);
+                        if (block) {
+                            var charRect = getRectFromRange(createTextRangeFromPos(pos.node, pos.offset));
+                            if (charRect && isFinite(charRect.top) && isFinite(charRect.bottom)) {
+                                var charH = Math.max(12, charRect.bottom - charRect.top);
+                                var nearProbe = charRect.top <= y + charH && charRect.bottom >= y - charH;
+                                var inViewport = charRect.bottom >= 1 && (!viewportH || charRect.top <= viewportH - 4);
+                                if (nearProbe && inViewport) {
+                                    // Record the exact measured rect.top (never the probe y) so
+                                    // capture -> restore has zero systematic bias.
+                                    var textAnchor = buildReadingAnchor(pos.node, pos.offset, block, charRect.top);
+                                    if (textAnchor) {
+                                        if (charRect.top >= -2) return textAnchor;
+                                        if (!clippedTextFallback) clippedTextFallback = textAnchor;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!elementFallback) {
+                        var el = null;
+                        try {
+                            el = document.elementFromPoint(x, y);
+                        } catch (eEF) {
+                            el = null;
+                        }
+                        if (el && !isIgnoredAnchorElement(el) && el !== document.documentElement && el !== document.body) {
+                            var elBlock = selectAnchorElement(el);
+                            if (elBlock) {
+                                var elRect = null;
+                                try {
+                                    elRect = elBlock.getBoundingClientRect();
+                                } catch (eEF1) {
+                                    elRect = null;
+                                }
+                                if (elRect && isFinite(elRect.top) && elRect.bottom >= 1 && (!viewportH || elRect.top <= viewportH - 4)) {
+                                    elementFallback = buildReadingAnchor(null, 0, elBlock, elRect.top, elRect.top);
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if (rect) return rect;
 
-            var el = anchor.element;
-            if ((!el || !isNodeConnected(el)) && anchor.node) {
+            return clippedTextFallback || elementFallback || buildScrollFallbackAnchor(0);
+        }
+
+        function resolveAnchorElement(anchor) {
+            if (!anchor) return null;
+            if (anchor.element && isNodeConnected(anchor.element) && !isIgnoredAnchorElement(anchor.element)) {
+                return anchor.element;
+            }
+            var found = null;
+            try {
+                if (anchor.etUid) {
+                    var safeUid = String(anchor.etUid).replace(/["\\]/g, '\\$&');
+                    var sel = (anchor.etRole ? ('.' + anchor.etRole) : '') + '[data-et-uid="' + safeUid + '"]';
+                    found = document.querySelector(sel) || document.querySelector('[data-et-uid="' + safeUid + '"]');
+                }
+                if (!found && anchor.elementId) {
+                    found = document.getElementById(anchor.elementId);
+                }
+            } catch (eRE) {
+                found = null;
+            }
+            if (found && !isIgnoredAnchorElement(found)) {
+                anchor.element = found;
+                return found;
+            }
+            return null;
+        }
+
+        function getAnchorPosition(anchor) {
+            if (!anchor || anchor.isScrollFallback) return null;
+
+            var el = resolveAnchorElement(anchor);
+
+            if (anchor.node || anchor.blockTextOffset >= 0) {
+                var textPos = null;
+                if (anchor.node && isNodeConnected(anchor.node) && !isIgnoredAnchorNode(anchor.node)) {
+                    textPos = { node: anchor.node, offset: anchor.offset };
+                } else if (el && anchor.blockTextOffset >= 0) {
+                    textPos = resolveBlockTextOffset(el, anchor.blockTextOffset);
+                    if (textPos) {
+                        anchor.node = textPos.node;
+                        anchor.offset = textPos.offset;
+                    }
+                }
+                if (textPos) {
+                    var rangeRect = null;
+                    try {
+                        rangeRect = getRectFromRange(createTextRangeFromPos(textPos.node, textPos.offset));
+                    } catch (eAP0) {
+                        rangeRect = null;
+                    }
+                    if (rangeRect && isFinite(rangeRect.top)) {
+                        return {
+                            top: rangeRect.top,
+                            bottom: rangeRect.bottom,
+                            targetY: typeof anchor.viewportY === 'number' ? anchor.viewportY : 0
+                        };
+                    }
+                }
+            }
+
+            if (!el && anchor.node && isNodeConnected(anchor.node)) {
                 el = anchor.node.parentElement || null;
             }
             if (!el || !isNodeConnected(el) || isIgnoredAnchorElement(el)) return null;
             try {
-                return el.getBoundingClientRect();
-            } catch (eAR1) {
+                var box = el.getBoundingClientRect();
+                if (!box || !isFinite(box.top)) return null;
+                var boxTargetY = (typeof anchor.elementViewportY === 'number' && isFinite(anchor.elementViewportY))
+                    ? anchor.elementViewportY
+                    : (typeof anchor.viewportY === 'number' ? anchor.viewportY : 0);
+                return {
+                    top: box.top,
+                    bottom: box.bottom,
+                    targetY: boxTargetY
+                };
+            } catch (eAP1) {
                 return null;
+            }
+        }
+
+        function getMaxScrollY() {
+            try {
+                var scroller = document.scrollingElement || document.documentElement;
+                return Math.max(0, scroller.scrollHeight - getViewportHeight());
+            } catch (eMS) {
+                return -1;
+            }
+        }
+
+        function isBaselineAnchorFresh(anchor) {
+            if (!anchor) return false;
+            if (!anchor.isScrollFallback && !getAnchorPosition(anchor)) return false;
+            if (!isFinite(anchor.scrollY)) return false;
+
+            var curY = getScrollY();
+            if (Math.abs(curY - anchor.scrollY) <= 48) return true;
+
+            // When widening a window near the end of the document, the browser may clamp scrollY
+            // downward to the new maxScrollY before the resize event fires; the baseline is still valid.
+            var maxY = getMaxScrollY();
+            if (maxY >= 0 && curY >= maxY - 2 && anchor.scrollY >= curY) return true;
+
+            return false;
+        }
+
+        function scrollInstant(x, y) {
+            try {
+                window.scrollTo({ left: x, top: y, behavior: 'instant' });
+                return true;
+            } catch (eSI0) {
+                try {
+                    window.scrollTo({ left: x, top: y, behavior: 'auto' });
+                    return true;
+                } catch (eSI1) {
+                    try {
+                        window.scrollTo(x, y);
+                        return true;
+                    } catch (eSI2) {
+                        return false;
+                    }
+                }
             }
         }
 
@@ -657,66 +959,90 @@
             try {
                 restoreGuardTimer = window.setTimeout(function () {
                     isRestoringViewport = false;
+                    lastRestoredScrollY = null;
                     restoreGuardTimer = 0;
-                }, 120);
+                }, 180);
             } catch (eRG) {
                 isRestoringViewport = false;
+                lastRestoredScrollY = null;
             }
+        }
+
+        function cancelRestoreGuard() {
+            isRestoringViewport = false;
+            lastRestoredScrollY = null;
+            restoreGuardTimer = clearTimer(restoreGuardTimer);
+            restoreToken += 1;
         }
 
         function restoreReadingAnchor(anchor) {
             if (!anchor) return false;
+            restoreToken += 1;
+            return restoreReadingAnchorStep(anchor, 0, restoreToken);
+        }
 
-            var rect = getAnchorRect(anchor);
-            if (!rect) {
+        function restoreReadingAnchorStep(anchor, pass, token) {
+            if (!anchor || token !== restoreToken) return false;
+
+            var pos = getAnchorPosition(anchor);
+            if (!pos) {
+                if (pass > 0) return false;
                 var fallbackX = isFinite(anchor.scrollX) ? anchor.scrollX : getScrollX();
                 var fallbackY = isFinite(anchor.scrollY) ? anchor.scrollY : getScrollY();
                 if (fallbackY < 0) fallbackY = 0;
 
                 beginRestoreGuard();
-                try {
-                    window.scrollTo({ left: fallbackX, top: fallbackY, behavior: 'auto' });
-                    return true;
-                } catch (eRF0) {
-                    try {
-                        window.scrollTo(fallbackX, fallbackY);
-                        return true;
-                    } catch (eRF1) {
-                        return false;
-                    }
+                var fallbackOk = scrollInstant(fallbackX, fallbackY);
+                if (fallbackOk) {
+                    lastRestoredScrollY = getScrollY();
+                    anchor.scrollX = getScrollX();
+                    anchor.scrollY = lastRestoredScrollY;
                 }
+                return fallbackOk;
             }
 
-            var top = rect.top;
-            var targetY = typeof anchor.viewportY === 'number' ? anchor.viewportY : 0;
-            if (!isFinite(top) || !isFinite(targetY)) return false;
+            var delta = pos.top - pos.targetY;
+            if (!isFinite(delta)) return false;
 
-            var delta = top - targetY;
-            if (!isFinite(delta) || Math.abs(delta) < 1) return true;
+            var tolerance = pass ? 1.5 : 0.75;
+            if (Math.abs(delta) <= tolerance) {
+                anchor.scrollX = getScrollX();
+                anchor.scrollY = getScrollY();
+                return true;
+            }
 
-            var nextY = getScrollY() + delta;
+            var scrollY = getScrollY();
+            var nextY = scrollY + delta;
             if (nextY < 0) nextY = 0;
+            var maxY = getMaxScrollY();
+            if (maxY >= 0 && nextY > maxY) nextY = maxY;
+            if (Math.abs(nextY - scrollY) < 0.5) {
+                anchor.scrollX = getScrollX();
+                anchor.scrollY = scrollY;
+                return true;
+            }
 
             beginRestoreGuard();
-            try {
-                window.scrollTo({ left: getScrollX(), top: nextY, behavior: 'auto' });
-                return true;
-            } catch (eRS0) {
-                try {
-                    window.scrollTo(getScrollX(), nextY);
-                    return true;
-                } catch (eRS1) {
-                    return false;
+            var ok = scrollInstant(getScrollX(), nextY);
+            if (ok) {
+                lastRestoredScrollY = getScrollY();
+                anchor.scrollX = getScrollX();
+                anchor.scrollY = lastRestoredScrollY;
+                if (pass < 2) {
+                    raf(function () {
+                        restoreReadingAnchorStep(anchor, pass + 1, token);
+                    });
                 }
             }
+            return ok;
         }
 
         function scheduleBaselineAnchorCapture() {
-            if (readingAnchorRafPending || isRestoringViewport) return;
+            if (readingAnchorRafPending || isRestoringViewport || resizeSessionAnchor) return;
             readingAnchorRafPending = true;
             raf(function () {
                 readingAnchorRafPending = false;
-                if (isRestoringViewport) return;
+                if (isRestoringViewport || resizeSessionAnchor) return;
                 var anchor = captureReadingAnchor();
                 if (anchor) lastReadingAnchor = anchor;
             });
@@ -744,9 +1070,7 @@
                 var nextAnchor = pendingRestoreAnchor;
                 pendingRestoreAnchor = null;
                 if (!nextAnchor) return;
-                if (restoreReadingAnchor(nextAnchor)) {
-                    scheduleDelayedBaselineAnchorCapture(140);
-                }
+                restoreReadingAnchor(nextAnchor);
             });
         }
 
@@ -776,6 +1100,7 @@
             action();
 
             if (anchor) {
+                if (!anchor.isScrollFallback) lastReadingAnchor = anchor;
                 scheduleReadingAnchorRestore(anchor);
             } else {
                 scheduleDelayedBaselineAnchorCapture(0);
@@ -954,7 +1279,15 @@
                     // ignore
                 }
 
-                if (sidebar.getAttribute('data-et-toc-state') === 'collapsed') return;
+                if (sidebar.getAttribute('data-et-toc-state') === 'collapsed') {
+                    try {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    } catch (eCollapsed) {
+                        // ignore
+                    }
+                    return;
+                }
 
                 var startX = e.clientX;
                 var startWidth = getSidebarWidthPx();
@@ -1001,13 +1334,17 @@
                         // ignore
                     }
 
-                    if (activeDragAnchor) scheduleReadingAnchorRestore(activeDragAnchor);
+                    if (activeDragAnchor) {
+                        if (!activeDragAnchor.isScrollFallback) lastReadingAnchor = activeDragAnchor;
+                        scheduleReadingAnchorRestore(activeDragAnchor);
+                    } else {
+                        scheduleDelayedBaselineAnchorCapture(0);
+                    }
                     activeDragAnchor = null;
 
                     // Resizing can cause reflow (line wrap) so rebuild index once after drag.
                     markTocDirty();
                     scheduleActiveUpdate();
-                    scheduleDelayedBaselineAnchorCapture(0);
 
                     // Persist width after the user finishes dragging.
                     safeSet(KEY_TOC_WIDTH, getSidebarWidthPx());
@@ -1230,6 +1567,13 @@
                 focusByTocId(h.slice(1));
             }
             if (!isRestoringViewport && isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
+            cancelRestoreGuard();
+            resizeSessionAnchor = null;
+            lastReadingAnchor = null;
+            resizeSettleTimer = clearTimer(resizeSettleTimer);
+            viewportW0 = getViewportWidth();
+            viewportH0 = getViewportHeight();
+            lastOverlayMode = isOverlayMode();
             scheduleDelayedBaselineAnchorCapture(60);
         }
         window.addEventListener('hashchange', onHash);
@@ -1244,30 +1588,82 @@
 
         // Keep the active TOC item in sync with reading position.
         addWindowListener('scroll', function () {
-            if (!isRestoringViewport && isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
+            if (isRestoringViewport) {
+                if (lastRestoredScrollY !== null && Math.abs(getScrollY() - lastRestoredScrollY) <= 4) {
+                    scheduleActiveUpdate();
+                    return;
+                }
+                // Scroll moved significantly away from our programmatic restore (e.g. user scroll
+                // or browser find-in-page): stop guarding and accept the new reading position.
+                cancelRestoreGuard();
+                resizeSessionAnchor = null;
+            }
+            if (isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
             scheduleActiveUpdate();
             scheduleBaselineAnchorCapture();
         });
+
         addWindowListener('resize', function () {
-            if (!isRestoringViewport && isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
+            var w = getViewportWidth();
+            var h = getViewportHeight();
+            var nowOverlay = isOverlayMode();
+            var widthChanged = Math.abs(w - viewportW0) >= 2;
+            var overlayChanged = nowOverlay !== lastOverlayMode;
+
+            viewportW0 = w;
+            viewportH0 = h;
+            lastOverlayMode = nowOverlay;
+
+            if (!isRestoringViewport && nowOverlay && !isCollapsed()) markOverlaySessionDirty();
+
+            // Pure height changes (Firefox find bar open/close, browser UI, mobile address bar)
+            // do not alter text wrapping or sidebar overlay mode. Restoring here would snap the
+            // viewport back to an older anchor after Ctrl+F or jank mobile scrolling.
+            if (!widthChanged && !overlayChanged) {
+                scheduleActiveUpdate();
+                if (!resizeSessionAnchor && !isBaselineAnchorFresh(lastReadingAnchor)) {
+                    scheduleBaselineAnchorCapture();
+                }
+                return;
+            }
+
             basePaddingDirty = true;
             markTocDirty();
+
             if (!resizeSessionAnchor) {
-                resizeSessionAnchor = lastReadingAnchor || captureReadingAnchor();
+                // By the time `resize` fires, layout has already reflowed to the new width.
+                // Prefer the pre-resize baseline anchor when it is still fresh for the current
+                // scroll position; fall back to live capture if stale or missing.
+                resizeSessionAnchor = isBaselineAnchorFresh(lastReadingAnchor)
+                    ? lastReadingAnchor
+                    : captureReadingAnchor();
             }
+
             applyBodyOffset();
-            if (resizeSessionAnchor) scheduleReadingAnchorRestore(resizeSessionAnchor);
+            if (resizeSessionAnchor) {
+                scheduleReadingAnchorRestore(resizeSessionAnchor);
+            }
             scheduleActiveUpdate();
+
             resizeSettleTimer = clearTimer(resizeSettleTimer);
             try {
                 resizeSettleTimer = window.setTimeout(function () {
-                    resizeSessionAnchor = null;
                     resizeSettleTimer = 0;
-                    scheduleDelayedBaselineAnchorCapture(0);
-                }, 140);
+                    if (resizeSessionAnchor) {
+                        // Keep the settled session anchor as the baseline instead of re-sampling:
+                        // repeated resizes without scrolling stay pinned to the exact same text
+                        // with zero cumulative drift.
+                        if (!lastReadingAnchor || lastReadingAnchor === resizeSessionAnchor) {
+                            lastReadingAnchor = resizeSessionAnchor;
+                        }
+                        resizeSessionAnchor = null;
+                    }
+                    if (!lastReadingAnchor) {
+                        scheduleDelayedBaselineAnchorCapture(0);
+                    }
+                }, 420);
             } catch (eRZ) {
                 resizeSessionAnchor = null;
-                scheduleBaselineAnchorCapture();
             }
         });
         addWindowListener('load', function () {
@@ -1275,10 +1671,25 @@
             markTocDirty();
             applyBodyOffset();
             scheduleActiveUpdate();
-            scheduleDelayedBaselineAnchorCapture(0);
+            if (!resizeSessionAnchor) {
+                scheduleDelayedBaselineAnchorCapture(0);
+            }
         });
 
         // Init
+        try {
+            // Defensively disable native scroll anchoring even on older HTMLs without updated CSS.
+            if (document.documentElement && !document.documentElement.style.overflowAnchor) {
+                document.documentElement.style.overflowAnchor = 'none';
+            }
+        } catch (eOAInit) {
+            // ignore
+        }
+
+        viewportW0 = getViewportWidth();
+        viewportH0 = getViewportHeight();
+        lastOverlayMode = isOverlayMode();
+
         if (savedWidth != null && isFinite(savedWidth)) {
             var maxW0 = Math.floor((window.innerWidth || 0) * 0.75);
             if (!maxW0 || maxW0 < MIN_WIDTH) maxW0 = MIN_WIDTH;
