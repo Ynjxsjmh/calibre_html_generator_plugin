@@ -280,6 +280,7 @@ body,
   width: 8px;
   background: transparent;
   cursor: ew-resize;
+  touch-action: none;
   z-index: 2147483647;
 }
 

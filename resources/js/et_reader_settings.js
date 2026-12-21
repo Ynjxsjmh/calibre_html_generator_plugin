@@ -218,23 +218,40 @@
             });
         }
 
+        function preserveReadingPosition(fn) {
+            if (typeof fn !== 'function') return;
+            try {
+                if (typeof window.etPreserveReadingPosition === 'function') {
+                    window.etPreserveReadingPosition(fn);
+                    return;
+                }
+            } catch (ePP) {
+                // ignore
+            }
+            fn();
+        }
+
         // Font size controls
         var fontCut = panel.querySelector('.et-font-cut');
         var fontAdd = panel.querySelector('.et-font-add');
         if (fontCut) {
             fontCut.addEventListener('click', function () {
-                var current = readNumber(KEY_FONT);
-                if (current == null) current = Math.round(getComputedFontSizePx());
-                var next = setFontSize(current - 2);
-                if (sizeValue) sizeValue.textContent = String(next);
+                preserveReadingPosition(function () {
+                    var current = readNumber(KEY_FONT);
+                    if (current == null) current = Math.round(getComputedFontSizePx());
+                    var next = setFontSize(current - 2);
+                    if (sizeValue) sizeValue.textContent = String(next);
+                });
             });
         }
         if (fontAdd) {
             fontAdd.addEventListener('click', function () {
-                var current = readNumber(KEY_FONT);
-                if (current == null) current = Math.round(getComputedFontSizePx());
-                var next = setFontSize(current + 2);
-                if (sizeValue) sizeValue.textContent = String(next);
+                preserveReadingPosition(function () {
+                    var current = readNumber(KEY_FONT);
+                    if (current == null) current = Math.round(getComputedFontSizePx());
+                    var next = setFontSize(current + 2);
+                    if (sizeValue) sizeValue.textContent = String(next);
+                });
             });
         }
 
@@ -243,18 +260,22 @@
         var lineAdd = panel.querySelector('.et-line-add');
         if (lineCut) {
             lineCut.addEventListener('click', function () {
-                var current = readNumber(KEY_LINE);
-                if (current == null) current = getComputedLineHeightRatio();
-                var next = setLineHeight(current - 0.1);
-                if (lineValue) lineValue.textContent = String(next);
+                preserveReadingPosition(function () {
+                    var current = readNumber(KEY_LINE);
+                    if (current == null) current = getComputedLineHeightRatio();
+                    var next = setLineHeight(current - 0.1);
+                    if (lineValue) lineValue.textContent = String(next);
+                });
             });
         }
         if (lineAdd) {
             lineAdd.addEventListener('click', function () {
-                var current = readNumber(KEY_LINE);
-                if (current == null) current = getComputedLineHeightRatio();
-                var next = setLineHeight(current + 0.1);
-                if (lineValue) lineValue.textContent = String(next);
+                preserveReadingPosition(function () {
+                    var current = readNumber(KEY_LINE);
+                    if (current == null) current = getComputedLineHeightRatio();
+                    var next = setLineHeight(current + 0.1);
+                    if (lineValue) lineValue.textContent = String(next);
+                });
             });
         }
 

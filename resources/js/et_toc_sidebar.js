@@ -196,6 +196,27 @@
                 (document.documentElement ? (document.documentElement.clientHeight || 0) : 0);
         }
 
+        function getReaderWidth() {
+            var reader = getReaderElement();
+            if (!reader) return 0;
+            try {
+                var rect = reader.getBoundingClientRect();
+                if (rect && isFinite(rect.width) && rect.width > 0) return rect.width;
+            } catch (eRW) {
+                // ignore
+            }
+            return reader.clientWidth || 0;
+        }
+
+        function getDevicePixelRatio() {
+            try {
+                var dpr = window.devicePixelRatio;
+                return (typeof dpr === 'number' && isFinite(dpr) && dpr > 0) ? dpr : 1;
+            } catch (eDPR) {
+                return 1;
+            }
+        }
+
         function getReaderBounds() {
             // Horizontal band of the text column: respect body padding (which reserves space for
             // the fixed TOC sidebar even on older HTMLs without `#et-reader`) and intersect with
@@ -257,8 +278,6 @@
         var lastReadingAnchor = null;
         var readingAnchorRafPending = false;
         var readingAnchorTimer = 0;
-        var restoreRafPending = false;
-        var pendingRestoreAnchor = null;
         var restoreGuardTimer = 0;
         var isRestoringViewport = false;
         var restoreToken = 0;
@@ -268,6 +287,9 @@
         var resizeSettleTimer = 0;
         var viewportW0 = 0;
         var viewportH0 = 0;
+        var contentW0 = 0;
+        var readerW0 = 0;
+        var dpr0 = 1;
         var lastOverlayMode = false;
         var overlaySessionAnchor = null;
         var overlaySessionDirty = false;
@@ -917,13 +939,17 @@
             }
         }
 
-        function isBaselineAnchorFresh(anchor) {
+        function isBaselineAnchorFresh(anchor, allowZoomShift) {
             if (!anchor) return false;
             if (!anchor.isScrollFallback && !getAnchorPosition(anchor)) return false;
             if (!isFinite(anchor.scrollY)) return false;
 
             var curY = getScrollY();
             if (Math.abs(curY - anchor.scrollY) <= 48) return true;
+
+            // During browser zoom (devicePixelRatio change), the browser rescales CSS pixels
+            // and may shift scrollY by >48px before `resize` fires. Trust the pre-zoom anchor.
+            if (allowZoomShift && !anchor.isScrollFallback) return true;
 
             // When widening a window near the end of the document, the browser may clamp scrollY
             // downward to the new maxScrollY before the resize event fires; the baseline is still valid.
@@ -975,6 +1001,34 @@
             restoreToken += 1;
         }
 
+        function clearResizeSession() {
+            resizeSessionAnchor = null;
+            resizeSettleTimer = clearTimer(resizeSettleTimer);
+        }
+
+        function scheduleResizeSettle() {
+            resizeSettleTimer = clearTimer(resizeSettleTimer);
+            try {
+                resizeSettleTimer = window.setTimeout(function () {
+                    resizeSettleTimer = 0;
+                    if (resizeSessionAnchor) {
+                        // Keep the settled session anchor as the baseline instead of re-sampling:
+                        // repeated resizes without scrolling stay pinned to the exact same text
+                        // with zero cumulative drift.
+                        if (!lastReadingAnchor || lastReadingAnchor === resizeSessionAnchor) {
+                            lastReadingAnchor = resizeSessionAnchor;
+                        }
+                        resizeSessionAnchor = null;
+                    }
+                    if (!lastReadingAnchor) {
+                        scheduleDelayedBaselineAnchorCapture(0);
+                    }
+                }, 420);
+            } catch (eRZ) {
+                resizeSessionAnchor = null;
+            }
+        }
+
         function restoreReadingAnchor(anchor) {
             if (!anchor) return false;
             restoreToken += 1;
@@ -1008,6 +1062,11 @@
             if (Math.abs(delta) <= tolerance) {
                 anchor.scrollX = getScrollX();
                 anchor.scrollY = getScrollY();
+                if (pass === 0) {
+                    raf(function () {
+                        restoreReadingAnchorStep(anchor, 1, token);
+                    });
+                }
                 return true;
             }
 
@@ -1038,11 +1097,11 @@
         }
 
         function scheduleBaselineAnchorCapture() {
-            if (readingAnchorRafPending || isRestoringViewport || resizeSessionAnchor) return;
+            if (readingAnchorRafPending || isRestoringViewport || resizeSessionAnchor || activeDragAnchor) return;
             readingAnchorRafPending = true;
             raf(function () {
                 readingAnchorRafPending = false;
-                if (isRestoringViewport || resizeSessionAnchor) return;
+                if (isRestoringViewport || resizeSessionAnchor || activeDragAnchor) return;
                 var anchor = captureReadingAnchor();
                 if (anchor) lastReadingAnchor = anchor;
             });
@@ -1058,20 +1117,6 @@
             } catch (eRC) {
                 scheduleBaselineAnchorCapture();
             }
-        }
-
-        function scheduleReadingAnchorRestore(anchor) {
-            if (!anchor) return;
-            pendingRestoreAnchor = anchor;
-            if (restoreRafPending) return;
-            restoreRafPending = true;
-            raf(function () {
-                restoreRafPending = false;
-                var nextAnchor = pendingRestoreAnchor;
-                pendingRestoreAnchor = null;
-                if (!nextAnchor) return;
-                restoreReadingAnchor(nextAnchor);
-            });
         }
 
         function startOverlaySession(anchor) {
@@ -1097,14 +1142,31 @@
                 anchor = captureVisibleHashTargetAnchor();
             }
             if (!anchor) anchor = captureReadingAnchor() || lastReadingAnchor;
+            clearResizeSession();
             action();
 
             if (anchor) {
                 if (!anchor.isScrollFallback) lastReadingAnchor = anchor;
-                scheduleReadingAnchorRestore(anchor);
+                // Restore synchronously before the first paint to prevent a 1-frame jump;
+                // restoreReadingAnchor still runs rAF follow-up verification passes if needed.
+                restoreReadingAnchor(anchor);
             } else {
                 scheduleDelayedBaselineAnchorCapture(0);
             }
+        }
+
+        // Expose a hook so sibling modules (e.g. et_reader_settings.js font/line-height changes)
+        // can reuse the same character-level anchor preservation.
+        try {
+            window.etPreserveReadingPosition = function (action) {
+                runWithPreservedReadingPosition(function () {
+                    if (typeof action === 'function') action();
+                    markTocDirty();
+                    scheduleActiveUpdate();
+                });
+            };
+        } catch (eExpose) {
+            // ignore
         }
 
         function markTocDirty() {
@@ -1224,6 +1286,7 @@
                 } catch (ePad0) {
                     // ignore
                 }
+                readerW0 = getReaderWidth();
                 return;
             }
 
@@ -1246,6 +1309,7 @@
             } catch (ePad1) {
                 // ignore
             }
+            readerW0 = getReaderWidth();
         }
 
         function setCollapsed(collapsed) {
@@ -1270,9 +1334,9 @@
             scheduleActiveUpdate();
         }
 
-        // Resizable width (mouse drag)
+        // Resizable width (pointer/mouse drag)
         if (resizer) {
-            resizer.addEventListener('mousedown', function (e) {
+            var startResizeDrag = function (e, isPointer) {
                 try {
                     if (e && typeof e.button === 'number' && e.button !== 0) return;
                 } catch (ignoreBtn) {
@@ -1289,13 +1353,16 @@
                     return;
                 }
 
+                var pointerId = (isPointer && e && typeof e.pointerId === 'number') ? e.pointerId : null;
                 var startX = e.clientX;
                 var startWidth = getSidebarWidthPx();
                 var side = sidebar.getAttribute('data-et-toc-side') || 'left';
+                clearResizeSession();
                 activeDragAnchor = captureReadingAnchor() || lastReadingAnchor;
 
                 var prevUserSelect = '';
                 var prevCursor = '';
+                var finished = false;
                 try {
                     if (document.body) {
                         prevUserSelect = document.body.style.userSelect || '';
@@ -1303,11 +1370,18 @@
                     }
                     prevCursor = document.documentElement.style.cursor || '';
                     document.documentElement.style.cursor = 'ew-resize';
+                    if (isPointer && pointerId !== null && resizer.setPointerCapture) {
+                        resizer.setPointerCapture(pointerId);
+                    }
                 } catch (eStyle) {
                     // ignore
                 }
 
                 function onMove(ev) {
+                    if (finished) return;
+                    if (isPointer && pointerId !== null && typeof ev.pointerId === 'number' && ev.pointerId !== pointerId) {
+                        return;
+                    }
                     var dx = ev.clientX - startX;
                     var next = startWidth + (side === 'right' ? -dx : dx);
 
@@ -1317,13 +1391,30 @@
 
                     setSidebarWidthPx(next);
                     applyBodyOffset();
-                    if (activeDragAnchor) scheduleReadingAnchorRestore(activeDragAnchor);
+                    if (activeDragAnchor) restoreReadingAnchor(activeDragAnchor);
                 }
 
-                function onUp() {
+                function onUp(ev) {
+                    if (finished) return;
+                    if (ev && isPointer && pointerId !== null && typeof ev.pointerId === 'number' && ev.pointerId !== pointerId) {
+                        return;
+                    }
+                    finished = true;
+
                     try {
-                        window.removeEventListener('mousemove', onMove);
-                        window.removeEventListener('mouseup', onUp);
+                        if (isPointer) {
+                            window.removeEventListener('pointermove', onMove);
+                            window.removeEventListener('pointerup', onUp);
+                            window.removeEventListener('pointercancel', onUp);
+                            resizer.removeEventListener('lostpointercapture', onUp);
+                            if (pointerId !== null && resizer.releasePointerCapture) {
+                                resizer.releasePointerCapture(pointerId);
+                            }
+                        } else {
+                            window.removeEventListener('mousemove', onMove);
+                            window.removeEventListener('mouseup', onUp);
+                        }
+                        window.removeEventListener('blur', onUp);
                     } catch (eOff) {
                         // ignore
                     }
@@ -1334,13 +1425,15 @@
                         // ignore
                     }
 
-                    if (activeDragAnchor) {
-                        if (!activeDragAnchor.isScrollFallback) lastReadingAnchor = activeDragAnchor;
-                        scheduleReadingAnchorRestore(activeDragAnchor);
+                    var dragAnchor = activeDragAnchor;
+                    activeDragAnchor = null;
+
+                    if (dragAnchor) {
+                        if (!dragAnchor.isScrollFallback) lastReadingAnchor = dragAnchor;
+                        restoreReadingAnchor(dragAnchor);
                     } else {
                         scheduleDelayedBaselineAnchorCapture(0);
                     }
-                    activeDragAnchor = null;
 
                     // Resizing can cause reflow (line wrap) so rebuild index once after drag.
                     markTocDirty();
@@ -1352,12 +1445,30 @@
 
                 try {
                     e.preventDefault();
-                    window.addEventListener('mousemove', onMove);
-                    window.addEventListener('mouseup', onUp);
+                    if (isPointer) {
+                        window.addEventListener('pointermove', onMove);
+                        window.addEventListener('pointerup', onUp);
+                        window.addEventListener('pointercancel', onUp);
+                        resizer.addEventListener('lostpointercapture', onUp);
+                    } else {
+                        window.addEventListener('mousemove', onMove);
+                        window.addEventListener('mouseup', onUp);
+                    }
+                    window.addEventListener('blur', onUp);
                 } catch (eBind) {
                     // ignore
                 }
-            });
+            };
+
+            if (window.PointerEvent) {
+                resizer.addEventListener('pointerdown', function (e) {
+                    startResizeDrag(e, true);
+                });
+            } else {
+                resizer.addEventListener('mousedown', function (e) {
+                    startResizeDrag(e, false);
+                });
+            }
         }
 
         function ensureSidebarToc() {
@@ -1517,7 +1628,7 @@
                 if (overlayMode) {
                     if (collapsed) {
                         anchor = captureReadingAnchor() || lastReadingAnchor;
-                        startOverlaySession(buildScrollFallbackAnchor(0));
+                        startOverlaySession(anchor || buildScrollFallbackAnchor(0));
                     } else {
                         anchor = (!overlaySessionDirty && overlaySessionAnchor)
                             ? overlaySessionAnchor
@@ -1568,11 +1679,13 @@
             }
             if (!isRestoringViewport && isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
             cancelRestoreGuard();
-            resizeSessionAnchor = null;
+            clearResizeSession();
             lastReadingAnchor = null;
-            resizeSettleTimer = clearTimer(resizeSettleTimer);
             viewportW0 = getViewportWidth();
             viewportH0 = getViewportHeight();
+            contentW0 = getContentViewportWidth();
+            readerW0 = getReaderWidth();
+            dpr0 = getDevicePixelRatio();
             lastOverlayMode = isOverlayMode();
             scheduleDelayedBaselineAnchorCapture(60);
         }
@@ -1586,6 +1699,97 @@
             }
         }
 
+        function isEventInUiControl(e) {
+            var target = e && e.target;
+            if (!target) return false;
+            var el = (target.nodeType === 1) ? target : target.parentElement;
+            try {
+                if (el && sidebar && sidebar.contains(el)) return true;
+                var settingsPanel = document.getElementById(SETTINGS_PANEL_ID);
+                if (el && settingsPanel && settingsPanel.contains(el)) return true;
+            } catch (eUI) {
+                // ignore
+            }
+            return false;
+        }
+
+        function onUserScrollIntent() {
+            if (isRestoringViewport) cancelRestoreGuard();
+            clearResizeSession();
+        }
+
+        // User-initiated scroll intents always take precedence over pending programmatic restores.
+        addWindowListener('wheel', function (e) {
+            // Ignore Ctrl/Cmd+wheel (browser zoom / trackpad pinch-zoom) and scrolling inside UI panels.
+            if (e && (e.ctrlKey || e.metaKey)) return;
+            if (isEventInUiControl(e)) return;
+            onUserScrollIntent();
+        });
+
+        var touchScrollStart = null; // { id, x, y }
+
+        addWindowListener('touchstart', function (e) {
+            // Only track single-finger touches outside UI panels; wait for actual movement
+            // in `touchmove` so taps (e.g. highlight clicks) or thumb touches while rotating
+            // the phone do not prematurely cancel an active resize/restore session.
+            if (!e || !e.touches || e.touches.length !== 1 || isEventInUiControl(e)) {
+                touchScrollStart = null;
+                return;
+            }
+            var t = e.touches[0];
+            touchScrollStart = {
+                id: typeof t.identifier === 'number' ? t.identifier : null,
+                x: t.clientX,
+                y: t.clientY
+            };
+        });
+
+        addWindowListener('touchmove', function (e) {
+            if (!touchScrollStart || !e || !e.touches) return;
+            if (e.touches.length !== 1) {
+                touchScrollStart = null;
+                return;
+            }
+            var t = e.touches[0];
+            if (touchScrollStart.id !== null && typeof t.identifier === 'number' && t.identifier !== touchScrollStart.id) {
+                touchScrollStart = null;
+                return;
+            }
+            var dx = Math.abs(t.clientX - touchScrollStart.x);
+            var dy = Math.abs(t.clientY - touchScrollStart.y);
+            if (dy >= 6 || dx >= 6) {
+                touchScrollStart = null;
+                onUserScrollIntent();
+            }
+        });
+
+        addWindowListener('touchend', function () {
+            touchScrollStart = null;
+        });
+
+        addWindowListener('touchcancel', function () {
+            touchScrollStart = null;
+        });
+
+        addWindowListener('keydown', function (e) {
+            if (!e || e.altKey) return;
+            if (isEventInUiControl(e)) return;
+            var target = e.target;
+            if (target && target.nodeType === 1) {
+                var tag = target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return;
+            }
+            var key = e.key || '';
+            var isHomeEnd = (key === 'Home' || key === 'End');
+            var isScrollKey = isHomeEnd ||
+                (!e.ctrlKey && !e.metaKey && (
+                    key === 'ArrowUp' || key === 'ArrowDown' ||
+                    key === 'PageUp' || key === 'PageDown' ||
+                    key === ' ' || key === 'Spacebar'
+                ));
+            if (isScrollKey) onUserScrollIntent();
+        });
+
         // Keep the active TOC item in sync with reading position.
         addWindowListener('scroll', function () {
             if (isRestoringViewport) {
@@ -1596,8 +1800,10 @@
                 // Scroll moved significantly away from our programmatic restore (e.g. user scroll
                 // or browser find-in-page): stop guarding and accept the new reading position.
                 cancelRestoreGuard();
-                resizeSessionAnchor = null;
             }
+            // Any non-restored scroll supersedes an active resize session (including during the
+            // settle window after the restore guard has already expired).
+            clearResizeSession();
             if (isOverlayMode() && !isCollapsed()) markOverlaySessionDirty();
             scheduleActiveUpdate();
             scheduleBaselineAnchorCapture();
@@ -1606,22 +1812,67 @@
         addWindowListener('resize', function () {
             var w = getViewportWidth();
             var h = getViewportHeight();
+            var cw = getContentViewportWidth();
+            var dpr = getDevicePixelRatio();
             var nowOverlay = isOverlayMode();
-            var widthChanged = Math.abs(w - viewportW0) >= 2;
+
+            var prevReaderW = readerW0;
+            var viewportWidthChanged = Math.abs(w - viewportW0) >= 2 || Math.abs(cw - contentW0) >= 2;
+            var heightChanged = Math.abs(h - viewportH0) >= 2;
+            var dprChanged = Math.abs(dpr - dpr0) > 0.001;
             var overlayChanged = nowOverlay !== lastOverlayMode;
 
             viewportW0 = w;
             viewportH0 = h;
+            contentW0 = cw;
+            dpr0 = dpr;
             lastOverlayMode = nowOverlay;
 
             if (!isRestoringViewport && nowOverlay && !isCollapsed()) markOverlaySessionDirty();
 
             // Pure height changes (Firefox find bar open/close, browser UI, mobile address bar)
-            // do not alter text wrapping or sidebar overlay mode. Restoring here would snap the
-            // viewport back to an older anchor after Ctrl+F or jank mobile scrolling.
-            if (!widthChanged && !overlayChanged) {
+            // normally do not alter text wrapping or sidebar overlay mode. Only compensate on
+            // non-mobile/coarse-pointer viewports when the user did not scroll AND the anchored
+            // text actually shifted (>4px, e.g. from a `vh`-sized cover/figure above).
+            if (!viewportWidthChanged && !overlayChanged && !dprChanged) {
+                readerW0 = getReaderWidth();
                 scheduleActiveUpdate();
-                if (!resizeSessionAnchor && !isBaselineAnchorFresh(lastReadingAnchor)) {
+
+                var isCoarseTouch = nowOverlay;
+                if (!isCoarseTouch) {
+                    try {
+                        if (window.matchMedia && (
+                            window.matchMedia('(pointer: coarse)').matches ||
+                            window.matchMedia('(hover: none)').matches
+                        )) {
+                            isCoarseTouch = true;
+                        }
+                    } catch (eCT) {
+                        // ignore
+                    }
+                }
+
+                if (heightChanged && !isCoarseTouch) {
+                    if (resizeSessionAnchor) {
+                        restoreReadingAnchor(resizeSessionAnchor);
+                        scheduleResizeSettle();
+                        return;
+                    }
+                    if (lastReadingAnchor && !lastReadingAnchor.isScrollFallback && isFinite(lastReadingAnchor.scrollY)) {
+                        if (Math.abs(getScrollY() - lastReadingAnchor.scrollY) <= 2) {
+                            var vPos = getAnchorPosition(lastReadingAnchor);
+                            if (vPos && isFinite(vPos.top) && isFinite(vPos.targetY) && Math.abs(vPos.top - vPos.targetY) > 4) {
+                                resizeSessionAnchor = lastReadingAnchor;
+                                markTocDirty();
+                                restoreReadingAnchor(resizeSessionAnchor);
+                                scheduleResizeSettle();
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                if (!resizeSessionAnchor && !isBaselineAnchorFresh(lastReadingAnchor, false)) {
                     scheduleBaselineAnchorCapture();
                 }
                 return;
@@ -1633,43 +1884,41 @@
             if (!resizeSessionAnchor) {
                 // By the time `resize` fires, layout has already reflowed to the new width.
                 // Prefer the pre-resize baseline anchor when it is still fresh for the current
-                // scroll position; fall back to live capture if stale or missing.
-                resizeSessionAnchor = isBaselineAnchorFresh(lastReadingAnchor)
+                // scroll position (or across browser zoom); fall back to live capture if stale.
+                resizeSessionAnchor = isBaselineAnchorFresh(lastReadingAnchor, dprChanged)
                     ? lastReadingAnchor
                     : captureReadingAnchor();
+                if (resizeSessionAnchor && !resizeSessionAnchor.isScrollFallback) {
+                    lastReadingAnchor = resizeSessionAnchor;
+                }
             }
 
             applyBodyOffset();
-            if (resizeSessionAnchor) {
-                scheduleReadingAnchorRestore(resizeSessionAnchor);
+            var rwAfter = getReaderWidth();
+            readerW0 = rwAfter;
+
+            var layoutWidthChanged = dprChanged || overlayChanged ||
+                !(prevReaderW > 0 && rwAfter > 0 && Math.abs(rwAfter - prevReaderW) < 1);
+
+            if (layoutWidthChanged && resizeSessionAnchor) {
+                // Restore synchronously in the resize frame to avoid a 1-frame jump.
+                restoreReadingAnchor(resizeSessionAnchor);
+                scheduleResizeSettle();
+            } else if (!layoutWidthChanged) {
+                // Reader column width was unaffected (e.g. window resized outside max-width).
+                clearResizeSession();
             }
             scheduleActiveUpdate();
-
-            resizeSettleTimer = clearTimer(resizeSettleTimer);
-            try {
-                resizeSettleTimer = window.setTimeout(function () {
-                    resizeSettleTimer = 0;
-                    if (resizeSessionAnchor) {
-                        // Keep the settled session anchor as the baseline instead of re-sampling:
-                        // repeated resizes without scrolling stay pinned to the exact same text
-                        // with zero cumulative drift.
-                        if (!lastReadingAnchor || lastReadingAnchor === resizeSessionAnchor) {
-                            lastReadingAnchor = resizeSessionAnchor;
-                        }
-                        resizeSessionAnchor = null;
-                    }
-                    if (!lastReadingAnchor) {
-                        scheduleDelayedBaselineAnchorCapture(0);
-                    }
-                }, 420);
-            } catch (eRZ) {
-                resizeSessionAnchor = null;
-            }
         });
         addWindowListener('load', function () {
             basePaddingDirty = true;
             markTocDirty();
             applyBodyOffset();
+            viewportW0 = getViewportWidth();
+            viewportH0 = getViewportHeight();
+            contentW0 = getContentViewportWidth();
+            readerW0 = getReaderWidth();
+            dpr0 = getDevicePixelRatio();
             scheduleActiveUpdate();
             if (!resizeSessionAnchor) {
                 scheduleDelayedBaselineAnchorCapture(0);
@@ -1688,6 +1937,9 @@
 
         viewportW0 = getViewportWidth();
         viewportH0 = getViewportHeight();
+        contentW0 = getContentViewportWidth();
+        readerW0 = getReaderWidth();
+        dpr0 = getDevicePixelRatio();
         lastOverlayMode = isOverlayMode();
 
         if (savedWidth != null && isFinite(savedWidth)) {
