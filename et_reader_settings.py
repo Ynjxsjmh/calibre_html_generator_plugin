@@ -91,36 +91,44 @@ def _insert_after_first_match(html: str, pattern: re.Pattern[str], insertion: st
 
 
 def _panel_html() -> str:
+    # Keep it simple and self-contained; no external icon fonts.
     return (
         "\n<!-- et-reader-settings:start -->\n"
-        '<div id="et-reader-settings" class="et-setbox" data-et-state="expanded">\n'
-        '  <div class="et-setbox-header" role="button" aria-label="阅读设置" tabindex="0">\n'
-        '    <div class="et-setbox-title">阅读设置</div>\n'
-        "  </div>\n"
+        "<div id=\"et-reader-settings\" class=\"et-setbox\" role=\"region\" aria-label=\"阅读设置\">\n"
         "  <div class=\"et-setbox-body\">\n"
         "    <div class=\"et-setting-row\">\n"
-        "      <div class=\"et-bg\" aria-label=\"背景颜色\">\n"
-        '        <button type="button" class="et-bg-item et-active" data-et-theme="default" title="默认白" style="background:#ffffff"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="gray" title="灰色" style="background:#ededed"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="eye" title="护眼黄" style="background:#f7efd0"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="pink" title="粉红色" style="background:#f9e6e6"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="green" title="淡绿色" style="background:#cddfcd"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="solarized-light" title="Solarized Light" style="background:#fdf6e3"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="night" title="夜间" style="background:#0f1115"></button>\n'
-        '        <button type="button" class="et-bg-item" data-et-theme="solarized-night" title="Solarized Night" style="background:#002b36"></button>\n'
+        "      <div class=\"et-bg\" role=\"group\" aria-label=\"背景颜色\">\n"
+        "        <button type=\"button\" class=\"et-bg-item et-active\" data-et-theme=\"default\" title=\"默认白\" aria-label=\"默认白\" aria-pressed=\"true\" style=\"background:#ffffff\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"gray\" title=\"灰色\" aria-label=\"灰色\" aria-pressed=\"false\" style=\"background:#ededed\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"eye\" title=\"护眼黄\" aria-label=\"护眼黄\" aria-pressed=\"false\" style=\"background:#f7efd0\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"pink\" title=\"粉红色\" aria-label=\"粉红色\" aria-pressed=\"false\" style=\"background:#f9e6e6\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"green\" title=\"淡绿色\" aria-label=\"淡绿色\" aria-pressed=\"false\" style=\"background:#cddfcd\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"solarized-light\" title=\"Solarized Light\" aria-label=\"Solarized Light\" aria-pressed=\"false\" style=\"background:#fdf6e3\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"night\" title=\"夜间\" aria-label=\"夜间\" aria-pressed=\"false\" style=\"background:#0f1115\"></button>\n"
+        "        <button type=\"button\" class=\"et-bg-item\" data-et-theme=\"solarized-night\" title=\"Solarized Night\" aria-label=\"Solarized Night\" aria-pressed=\"false\" style=\"background:#002b36\"></button>\n"
         "      </div>\n"
         "    </div>\n"
         "    <div class=\"et-setting-row\">\n"
-        "      <div class=\"et-ctrl\" aria-label=\"字体大小\">\n"
-        '        <button type="button" class="et-ctrl-btn et-font-cut">-</button>\n'
-        '        <div class="et-ctrl-display"><span class="et-font-size-value">20</span>px</div>\n'
-        '        <button type="button" class="et-ctrl-btn et-font-add">+</button>\n'
+        "      <div class=\"et-ctrl\" role=\"group\" aria-label=\"字体大小\">\n"
+        "        <span class=\"et-ctrl-label\">字号</span>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-font-cut\" aria-label=\"减小字号\">-</button>\n"
+        "        <div class=\"et-ctrl-display\"><span class=\"et-font-size-value\">18</span>px</div>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-font-add\" aria-label=\"增大字号\">+</button>\n"
         "      </div>\n"
-        "      <div class=\"et-ctrl\" aria-label=\"行高\">\n"
-        '        <button type="button" class="et-ctrl-btn et-line-cut">-</button>\n'
-        '        <div class="et-ctrl-display"><span class="et-line-height-value">1.4</span>倍</div>\n'
-        '        <button type="button" class="et-ctrl-btn et-line-add">+</button>\n'
+        "      <div class=\"et-ctrl\" role=\"group\" aria-label=\"行距\">\n"
+        "        <span class=\"et-ctrl-label\">行距</span>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-line-cut\" aria-label=\"减小行距\">-</button>\n"
+        "        <div class=\"et-ctrl-display\"><span class=\"et-line-height-value\">1.7</span>倍</div>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-line-add\" aria-label=\"增大行距\">+</button>\n"
         "      </div>\n"
+        "      <div class=\"et-ctrl et-ctrl-width\" role=\"group\" aria-label=\"阅读宽度\">\n"
+        "        <span class=\"et-ctrl-label\">宽度</span>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-width-cut\" aria-label=\"收窄阅读宽度\">-</button>\n"
+        "        <div class=\"et-ctrl-display et-ctrl-display-width\"><span class=\"et-width-value\">铺满</span></div>\n"
+        "        <button type=\"button\" class=\"et-ctrl-btn et-width-add\" aria-label=\"加宽阅读宽度\">+</button>\n"
+        "      </div>\n"
+        "      <button type=\"button\" class=\"et-orig-btn\" aria-label=\"切换原书排版格式\" aria-pressed=\"false\" title=\"切换原书自带字号与行距\">原书</button>\n"
+        "      <button type=\"button\" class=\"et-reset-btn\" aria-label=\"恢复默认阅读设置\" title=\"恢复默认阅读排版与主题\">默认</button>\n"
         "    </div>\n"
         "  </div>\n"
         "</div>\n"

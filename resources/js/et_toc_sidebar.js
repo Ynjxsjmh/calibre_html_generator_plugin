@@ -1161,6 +1161,7 @@
             window.etPreserveReadingPosition = function (action) {
                 runWithPreservedReadingPosition(function () {
                     if (typeof action === 'function') action();
+                    readerW0 = getReaderWidth();
                     markTocDirty();
                     scheduleActiveUpdate();
                 });

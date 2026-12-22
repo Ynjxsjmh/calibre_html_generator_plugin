@@ -1,16 +1,26 @@
 /* et-reader-settings */
 
 :root {
+  color-scheme: light;
   --et-reader-bg: #ffffff;
   --et-reader-fg: #111111;
+  --et-reader-muted: rgba(0, 0, 0, 0.58);
   --et-reader-link: #0b61d8;
   --et-reader-panel-bg: rgba(0, 0, 0, 0.03);
   --et-reader-panel-border: rgba(0, 0, 0, 0.14);
   --et-reader-soft-hover: rgba(0, 0, 0, 0.06);
 
-  /* These are only applied when `html[data-et-reader-override="1"]` is present. */
-  --et-reader-font-size: 16px;
-  --et-reader-line-height: 1.4;
+  /* Out-of-the-box comfortable typography defaults (desktop > 768px).
+     Manual overrides write inline CSS variables on <html>, taking precedence over these. */
+  --et-reader-font-size: 18px;
+  --et-reader-line-height: 1.7;
+}
+
+@media (max-width: 768px) {
+  :root {
+    --et-reader-font-size: 17px;
+    --et-reader-line-height: 1.6;
+  }
 }
 
 html, body {
@@ -23,50 +33,233 @@ html, body {
   background: transparent !important;
 }
 
-html[data-et-reader-override="1"] #et-reader,
-html[data-et-reader-override="1"] .et-epub-body {
+/* When a non-default theme is selected, neutralize hardcoded EPUB text/background colors so
+   dark and tinted themes stay legible instead of rendering black-on-dark or white blocks. */
+html[data-et-theme] #et-reader,
+html[data-et-theme] .et-epub-body,
+html[data-et-theme] #et-reader p,
+html[data-et-theme] #et-reader div,
+html[data-et-theme] #et-reader span,
+html[data-et-theme] #et-reader li,
+html[data-et-theme] #et-reader blockquote,
+html[data-et-theme] #et-reader dd,
+html[data-et-theme] #et-reader dt,
+html[data-et-theme] #et-reader td,
+html[data-et-theme] #et-reader th,
+html[data-et-theme] #et-reader caption,
+html[data-et-theme] #et-reader figcaption,
+html[data-et-theme] #et-reader pre,
+html[data-et-theme] #et-reader code,
+html[data-et-theme] #et-reader h1,
+html[data-et-theme] #et-reader h2,
+html[data-et-theme] #et-reader h3,
+html[data-et-theme] #et-reader h4,
+html[data-et-theme] #et-reader h5,
+html[data-et-theme] #et-reader h6,
+html[data-et-theme] .et-epub-body p,
+html[data-et-theme] .et-epub-body div,
+html[data-et-theme] .et-epub-body span,
+html[data-et-theme] .et-epub-body li,
+html[data-et-theme] .et-epub-body blockquote,
+html[data-et-theme] .et-epub-body dd,
+html[data-et-theme] .et-epub-body dt,
+html[data-et-theme] .et-epub-body td,
+html[data-et-theme] .et-epub-body th,
+html[data-et-theme] .et-epub-body caption,
+html[data-et-theme] .et-epub-body figcaption,
+html[data-et-theme] .et-epub-body pre,
+html[data-et-theme] .et-epub-body code,
+html[data-et-theme] .et-epub-body h1,
+html[data-et-theme] .et-epub-body h2,
+html[data-et-theme] .et-epub-body h3,
+html[data-et-theme] .et-epub-body h4,
+html[data-et-theme] .et-epub-body h5,
+html[data-et-theme] .et-epub-body h6 {
+  color: var(--et-reader-fg) !important;
+}
+
+html[data-et-theme] #et-reader div,
+html[data-et-theme] #et-reader p,
+html[data-et-theme] #et-reader span,
+html[data-et-theme] #et-reader section,
+html[data-et-theme] #et-reader article,
+html[data-et-theme] #et-reader blockquote,
+html[data-et-theme] #et-reader table,
+html[data-et-theme] #et-reader tr,
+html[data-et-theme] #et-reader td,
+html[data-et-theme] #et-reader th,
+html[data-et-theme] .et-epub-body div,
+html[data-et-theme] .et-epub-body p,
+html[data-et-theme] .et-epub-body span,
+html[data-et-theme] .et-epub-body section,
+html[data-et-theme] .et-epub-body article,
+html[data-et-theme] .et-epub-body blockquote,
+html[data-et-theme] .et-epub-body table,
+html[data-et-theme] .et-epub-body tr,
+html[data-et-theme] .et-epub-body td,
+html[data-et-theme] .et-epub-body th {
+  background-color: transparent !important;
+}
+
+/* Comfortable body font-size across desktop & mobile (also overrides EPUB px/pt/rem rules
+   and bilingual .et-src/.et-tr blocks while preserving heading tags and KaTeX math).
+   Disabled when `html[data-et-typography="original"]` is active. */
+html:not([data-et-typography="original"]) #et-reader,
+html:not([data-et-typography="original"]) .et-epub-body,
+html:not([data-et-typography="original"]) #et-reader p,
+html:not([data-et-typography="original"]) #et-reader li,
+html:not([data-et-typography="original"]) #et-reader blockquote,
+html:not([data-et-typography="original"]) #et-reader dd,
+html:not([data-et-typography="original"]) #et-reader dt,
+html:not([data-et-typography="original"]) #et-reader td,
+html:not([data-et-typography="original"]) #et-reader th,
+html:not([data-et-typography="original"]) #et-reader figcaption,
+html:not([data-et-typography="original"]) #et-reader .et-src:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) #et-reader .et-tr:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) .et-epub-body p,
+html:not([data-et-typography="original"]) .et-epub-body li,
+html:not([data-et-typography="original"]) .et-epub-body blockquote,
+html:not([data-et-typography="original"]) .et-epub-body dd,
+html:not([data-et-typography="original"]) .et-epub-body dt,
+html:not([data-et-typography="original"]) .et-epub-body td,
+html:not([data-et-typography="original"]) .et-epub-body th,
+html:not([data-et-typography="original"]) .et-epub-body figcaption,
+html:not([data-et-typography="original"]) .et-epub-body .et-src:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) .et-epub-body .et-tr:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
   font-size: var(--et-reader-font-size) !important;
+}
+
+/* Comfortable unitless line-height (also fixes Calibre 1.2/1.2em and fixed-px line-heights
+   including div-based books, without touching KaTeX math containers). */
+html:not([data-et-typography="original"]) #et-reader,
+html:not([data-et-typography="original"]) .et-epub-body,
+html:not([data-et-typography="original"]) #et-reader p,
+html:not([data-et-typography="original"]) #et-reader div:not(#et-toc-top):not(.katex):not(.katex-display),
+html:not([data-et-typography="original"]) #et-reader li,
+html:not([data-et-typography="original"]) #et-reader blockquote,
+html:not([data-et-typography="original"]) #et-reader dd,
+html:not([data-et-typography="original"]) #et-reader dt,
+html:not([data-et-typography="original"]) #et-reader td,
+html:not([data-et-typography="original"]) #et-reader th,
+html:not([data-et-typography="original"]) #et-reader figcaption,
+html:not([data-et-typography="original"]) #et-reader .et-src:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) #et-reader .et-tr:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) .et-epub-body p,
+html:not([data-et-typography="original"]) .et-epub-body div:not(.katex):not(.katex-display),
+html:not([data-et-typography="original"]) .et-epub-body li,
+html:not([data-et-typography="original"]) .et-epub-body blockquote,
+html:not([data-et-typography="original"]) .et-epub-body dd,
+html:not([data-et-typography="original"]) .et-epub-body dt,
+html:not([data-et-typography="original"]) .et-epub-body td,
+html:not([data-et-typography="original"]) .et-epub-body th,
+html:not([data-et-typography="original"]) .et-epub-body figcaption,
+html:not([data-et-typography="original"]) .et-epub-body .et-src:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6),
+html:not([data-et-typography="original"]) .et-epub-body .et-tr:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
   line-height: var(--et-reader-line-height) !important;
 }
 
-html[data-et-reader-override="1"] #et-reader p,
-html[data-et-reader-override="1"] #et-reader li,
-html[data-et-reader-override="1"] .et-epub-body p,
-html[data-et-reader-override="1"] .et-epub-body li {
-  line-height: var(--et-reader-line-height) !important;
+/* Keep heading hierarchy proportional and line-height crisp (including bilingual headings). */
+html:not([data-et-typography="original"]) #et-reader h1,
+html:not([data-et-typography="original"]) .et-epub-body h1 {
+  font-size: calc(var(--et-reader-font-size) * 1.55) !important;
+  line-height: 1.35 !important;
 }
 
-a {
+html:not([data-et-typography="original"]) #et-reader h2,
+html:not([data-et-typography="original"]) .et-epub-body h2 {
+  font-size: calc(var(--et-reader-font-size) * 1.35) !important;
+  line-height: 1.35 !important;
+}
+
+html:not([data-et-typography="original"]) #et-reader h3,
+html:not([data-et-typography="original"]) .et-epub-body h3 {
+  font-size: calc(var(--et-reader-font-size) * 1.18) !important;
+  line-height: 1.38 !important;
+}
+
+html:not([data-et-typography="original"]) #et-reader h4,
+html:not([data-et-typography="original"]) .et-epub-body h4 {
+  font-size: calc(var(--et-reader-font-size) * 1.08) !important;
+  line-height: 1.4 !important;
+}
+
+html:not([data-et-typography="original"]) #et-reader h5,
+html:not([data-et-typography="original"]) #et-reader h6,
+html:not([data-et-typography="original"]) .et-epub-body h5,
+html:not([data-et-typography="original"]) .et-epub-body h6 {
+  font-size: var(--et-reader-font-size) !important;
+  line-height: 1.4 !important;
+}
+
+/* Scale code blocks proportionally to body size while keeping compact code line-height. */
+html:not([data-et-typography="original"]) #et-reader pre,
+html:not([data-et-typography="original"]) #et-reader code,
+html:not([data-et-typography="original"]) #et-reader kbd,
+html:not([data-et-typography="original"]) #et-reader samp,
+html:not([data-et-typography="original"]) .et-epub-body pre,
+html:not([data-et-typography="original"]) .et-epub-body code,
+html:not([data-et-typography="original"]) .et-epub-body kbd,
+html:not([data-et-typography="original"]) .et-epub-body samp {
+  font-size: calc(var(--et-reader-font-size) * 0.88) !important;
+  line-height: 1.5 !important;
+}
+
+html:not([data-et-typography="original"]) #et-reader pre code,
+html:not([data-et-typography="original"]) .et-epub-body pre code {
+  font-size: inherit !important;
+}
+
+/* Preserve superscripts/subscripts so footnote markers never stretch line boxes. */
+html:not([data-et-typography="original"]) #et-reader sup,
+html:not([data-et-typography="original"]) #et-reader sub,
+html:not([data-et-typography="original"]) .et-epub-body sup,
+html:not([data-et-typography="original"]) .et-epub-body sub {
+  font-size: 0.75em !important;
+  line-height: 0 !important;
+}
+
+a,
+html[data-et-theme] a,
+html[data-et-theme] #et-reader a,
+html[data-et-theme] #et-reader a *,
+html[data-et-theme] .et-epub-body a,
+html[data-et-theme] .et-epub-body a * {
   color: var(--et-reader-link) !important;
 }
 
 html[data-et-theme="gray"] {
   --et-reader-bg: #ededed;
   --et-reader-fg: #111111;
+  --et-reader-muted: rgba(0, 0, 0, 0.58);
   --et-reader-link: #0b61d8;
 }
 
 html[data-et-theme="eye"] {
   --et-reader-bg: #f7efd0;
   --et-reader-fg: #111111;
+  --et-reader-muted: rgba(0, 0, 0, 0.58);
   --et-reader-link: #0b61d8;
 }
 
 html[data-et-theme="pink"] {
   --et-reader-bg: #f9e6e6;
   --et-reader-fg: #111111;
+  --et-reader-muted: rgba(0, 0, 0, 0.58);
   --et-reader-link: #0b61d8;
 }
 
 html[data-et-theme="green"] {
   --et-reader-bg: #cddfcd;
   --et-reader-fg: #111111;
+  --et-reader-muted: rgba(0, 0, 0, 0.58);
   --et-reader-link: #0b61d8;
 }
 
 html[data-et-theme="night"] {
+  color-scheme: dark;
   --et-reader-bg: #0f1115;
   --et-reader-fg: #e7e7e7;
+  --et-reader-muted: rgba(255, 255, 255, 0.62);
   --et-reader-link: #8ab4f8;
   --et-reader-panel-bg: rgba(255, 255, 255, 0.06);
   --et-reader-panel-border: rgba(255, 255, 255, 0.18);
@@ -76,12 +269,15 @@ html[data-et-theme="night"] {
 html[data-et-theme="solarized-light"] {
   --et-reader-bg: #fdf6e3;
   --et-reader-fg: #657b83;
+  --et-reader-muted: rgba(101, 123, 131, 0.78);
   --et-reader-link: #268bd2;
 }
 
 html[data-et-theme="solarized-night"] {
+  color-scheme: dark;
   --et-reader-bg: #002b36;
   --et-reader-fg: #93a1a1;
+  --et-reader-muted: rgba(147, 161, 161, 0.75);
   --et-reader-link: #268bd2;
   --et-reader-panel-bg: rgba(255, 255, 255, 0.06);
   --et-reader-panel-border: rgba(255, 255, 255, 0.18);
@@ -136,94 +332,113 @@ html[data-et-theme="solarized-night"] {
   --et-reader-ui-line-height: 1.35;
   --et-reader-ui-control-size: 24px;
   --et-reader-ui-control-gap: 3px;
-  --et-reader-ui-display-width: 54px;
+  --et-reader-ui-display-width: 48px;
   box-sizing: border-box;
-  margin: 12px 12px 0;
+  margin: 12px 14px 0;
   padding: 8px 10px;
   border: 1px solid var(--et-reader-panel-border);
   border-radius: 10px;
   background: var(--et-reader-panel-bg);
-  color: inherit;
+  color: var(--et-reader-fg);
   font-family: inherit;
   font-size: var(--et-reader-ui-font-size);
   line-height: var(--et-reader-ui-line-height);
+}
+
+@media (max-width: 768px) {
+  #et-reader-settings {
+    margin: 10px 6px 0;
+  }
+
+  #et-reader-settings .et-ctrl-width {
+    display: none;
+  }
 }
 
 @media (pointer: coarse) {
   #et-reader-settings {
     --et-reader-ui-control-size: 28px;
   }
-}
 
-#et-reader-settings[data-et-state="collapsed"] .et-setbox-body {
-  display: none;
-}
+  #et-reader-settings .et-bg {
+    gap: 8px;
+  }
 
-#et-reader-settings .et-setbox-header {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 6px;
-  cursor: pointer;
-}
-
-#et-reader-settings .et-setbox-title {
-  font-size: 14px;
-  font-weight: 600;
+  #et-reader-settings .et-bg-item {
+    width: 28px;
+    height: 28px;
+  }
 }
 
 #et-reader-settings .et-setbox-body {
-  margin-top: 6px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 #et-reader-settings .et-setting-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 #et-reader-settings .et-bg {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 7px;
 }
 
 #et-reader-settings .et-bg-item {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: 999px;
-  border: 1px solid rgba(0, 0, 0, 0.20);
+  border: 1px solid rgba(0, 0, 0, 0.22);
   cursor: pointer;
   padding: 0;
+  transition: transform 0.12s ease;
+}
+
+#et-reader-settings .et-bg-item:hover {
+  transform: scale(1.08);
+}
+
+#et-reader-settings .et-bg-item:focus-visible {
+  outline: 2px solid var(--et-reader-link);
+  outline-offset: 2px;
 }
 
 html[data-et-theme="night"] #et-reader-settings .et-bg-item,
 html[data-et-theme="solarized-night"] #et-reader-settings .et-bg-item {
-  border-color: rgba(255, 255, 255, 0.25);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 
 #et-reader-settings .et-bg-item.et-active {
-  outline: 2px solid rgba(0, 0, 0, 0.45);
+  outline: 2px solid rgba(0, 0, 0, 0.50);
   outline-offset: 2px;
 }
 
 html[data-et-theme="night"] #et-reader-settings .et-bg-item.et-active,
 html[data-et-theme="solarized-night"] #et-reader-settings .et-bg-item.et-active {
-  outline-color: rgba(255, 255, 255, 0.55);
+  outline-color: rgba(255, 255, 255, 0.65);
 }
 
 #et-reader-settings .et-ctrl {
   display: inline-flex;
   align-items: center;
   gap: var(--et-reader-ui-control-gap);
-  padding: 3px;
+  padding: 2px 4px 2px 8px;
   border: 1px solid var(--et-reader-panel-border);
   border-radius: 999px;
   background: transparent;
   font-size: 12px;
+}
+
+#et-reader-settings .et-ctrl-label {
+  color: var(--et-reader-muted);
+  margin-right: 2px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 #et-reader-settings .et-ctrl-btn {
@@ -234,18 +449,27 @@ html[data-et-theme="solarized-night"] #et-reader-settings .et-bg-item.et-active 
   height: var(--et-reader-ui-control-size);
   padding: 0;
   cursor: pointer;
+  color: inherit;
   border: 0;
   border-radius: 999px;
   background: transparent;
   appearance: none;
   -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-#et-reader-settings .et-ctrl-btn:hover {
+#et-reader-settings .et-ctrl-btn:hover:not(:disabled) {
   background: var(--et-reader-soft-hover);
 }
 
-#et-reader-settings .et-ctrl-btn:focus {
+#et-reader-settings .et-ctrl-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+#et-reader-settings .et-ctrl-btn:focus-visible {
   outline: 2px solid var(--et-reader-panel-border);
   outline-offset: 1px;
 }
@@ -254,4 +478,50 @@ html[data-et-theme="solarized-night"] #et-reader-settings .et-bg-item.et-active 
   min-width: var(--et-reader-ui-display-width);
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+#et-reader-settings .et-ctrl-display-width {
+  min-width: 36px;
+}
+
+#et-reader-settings .et-orig-btn,
+#et-reader-settings .et-reset-btn {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  height: calc(var(--et-reader-ui-control-size) + 6px);
+  padding: 0 10px;
+  cursor: pointer;
+  color: inherit;
+  border: 1px solid var(--et-reader-panel-border);
+  border-radius: 999px;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#et-reader-settings .et-orig-btn:hover:not(:disabled),
+#et-reader-settings .et-reset-btn:hover:not(:disabled) {
+  background: var(--et-reader-soft-hover);
+}
+
+#et-reader-settings .et-orig-btn.et-active {
+  background: var(--et-reader-soft-hover);
+  border-color: var(--et-reader-fg);
+  font-weight: 600;
+}
+
+#et-reader-settings .et-orig-btn:disabled,
+#et-reader-settings .et-reset-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#et-reader-settings .et-orig-btn:focus-visible,
+#et-reader-settings .et-reset-btn:focus-visible {
+  outline: 2px solid var(--et-reader-panel-border);
+  outline-offset: 1px;
 }
